@@ -1,5 +1,7 @@
 # BFC
-A brainfuck compiler that leverages [NASM](https://www.nasm.us/) as its backend in tandem with `ld`. NO LIBC
+A brainfuck compiler that leverages [NASM](https://www.nasm.us/) as its backend in tandem with `ld` for linking.
+
+NO LIBC
 
 ## Usage
 ```
@@ -16,8 +18,8 @@ options:
   --version            show program's version number and exit
 ```
 
-## How it works
-It translates brainfuck text to Linux x86_64 before sending it to NASM, then linking.
+## What & How
+It translates brainfuck text to Linux x86_64 assembly before sending it to NASM, then linking.
 
 - The generated ELF executable allocates a 4Kb tape on startup. As of now, this is not configurable.
 - The pointer to the byte under the brainfuck cursor is stored in the `r12` register.
@@ -34,13 +36,13 @@ The division program takes 4 bytes as inputs. Byte 0-1 are the first and second 
 
 ```
 $ ./bf.out
-1002
-05R:0
+1002 # This is our input, it could've been split over multiple lines
+05R:0 # Brainfuck output
 ```
 The number after R: is the remainder
 
 ## C-enviromnent
-In ./c-environment/, you can find a main.c that contains function declarations for the assembly written functions of ./c-environment/bf.asm. A Makefile is also included. This may be useful for writting an interpreter.
+In ./c-environment/, you can find a bf.h header file that contains function declarations for the functions defined in bf.asm. A Makefile is also included. This may be useful for writting an interpreter or debugger.
 
 The functions defined in bf.h are
 
@@ -49,11 +51,11 @@ The functions defined in bf.h are
 | void tape_init()   | Initialize the virtual cursor to the first byte of the virtual brainfuck tape  NOTE: THIS MUST BE CALLED |
 | char* tape_ptr()   | Returns a pointer to the first element of the virtual brainfuck tape |
 | char* cursor_ptr() | Returns a pointer to the byte under which the virtual brainfuck is |
-| void add()         | Brainfuck + |
-| void sub()         | Brainfuck - |
-| void left()        | Brainfuck > |
-| void right()       | Brainfuck < |
-| void dot()         | Brainfuck . |
-| void comma()       | Brainfuck , |
+| void add()         | (Brainfuck) + |
+| void sub()         | (Brainfuck) - |
+| void left()        | (Brainfuck) > |
+| void right()       | (Brainfuck) < |
+| void dot()         | (Brainfuck) . |
+| void comma()       | (Brainfuck) , |
 
-N.B.: Notice that there are no loop instructions. This is because loops are handled directly with assembly using `jmp` instructions and labels
+N.B.: Notice that there are no loop instructions. This is because loops are handled directly by the compiler with assembly using `jmp` instructions and labels.
