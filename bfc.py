@@ -165,7 +165,7 @@ def main():
     # Compile instructions
     # NOTE: We are using nasm as a backend
     if args.assembly:  # Then only generate assembly
-        with open(args.output + ".s", mode="w") as assembly_out_file:
+        with open(args.output, mode="w") as assembly_out_file:
             assembly_out_file.write(instructions)
     else:
         with NamedTemporaryFile(mode="w") as instructions_tmp_file:
