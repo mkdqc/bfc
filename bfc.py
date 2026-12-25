@@ -5,7 +5,7 @@ from tempfile import NamedTemporaryFile
 
 # ---------------------------------------------------------------
 # Static instructions, these can be translated statelessly into linux x86_64 assembly
-ASM_BF_HEADER = """
+ASM_BF_HEADER = """\
 global _start
 
 section .data
@@ -140,6 +140,18 @@ def main():
         help="The file path of the compiled executable, defaults to ./bf.out",
         default="./bf.out",
     )
+    parser.add_argument(
+        "-c",
+        "--obj",
+        help="Only compile an object file",
+        action="store_true",
+    )
+    parser.add_argument(
+        "-s",
+        "--assembly",
+        help="Only generate a nasm-ready assembly file",
+        action="store_true",
+    )
     parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
     args = parser.parse_args()
 
@@ -152,18 +164,45 @@ def main():
 
     # Compile instructions
     # NOTE: We are using nasm as a backend
-    with NamedTemporaryFile(mode="w") as instructions_tmp_file:
-        instructions_tmp_file.write(instructions)
-        instructions_tmp_file.flush()
+    if args.assembly:  # Then only generate assembly
+        with open(args.output + ".s", mode="w") as assembly_out_file:
+            assembly_out_file.write(instructions)
+    else:
+        with NamedTemporaryFile(mode="w") as instructions_tmp_file:
+            instructions_tmp_file.write(instructions)
+            instructions_tmp_file.flush()
 
-        with NamedTemporaryFile() as o_tmp_file:
-            # Build the .o file  as a tempfile
-            subprocess.run(
-                ["nasm", "-felf64", instructions_tmp_file.name, "-o", o_tmp_file.name],
-                check=True,
-            )
-            # Link the .o tempfile to make a full executable
-            subprocess.run(["ld", o_tmp_file.name, "-o", args.output], check=True)
+            if args.obj or args.no_entry:  # Then don't link
+                with open(args.output, mode="w") as obj_out_file:
+                    # Build the .o file  as a real file
+                    subprocess.run(
+                        [
+                            "nasm",
+                            "-felf64",
+                            instructions_tmp_file.name,
+                            "-o",
+                            obj_out_file.name,
+                        ],
+                        check=True,
+                    )
+
+            else:
+                with NamedTemporaryFile() as obj_out_file:
+                    # Build the .o file  as a tempfile
+                    subprocess.run(
+                        [
+                            "nasm",
+                            "-felf64",
+                            instructions_tmp_file.name,
+                            "-o",
+                            obj_out_file.name,
+                        ],
+                        check=True,
+                    )
+                    # Link the .o tempfile to make a full executable
+                    subprocess.run(
+                        ["ld", obj_out_file.name, "-o", args.output], check=True
+                    )
 
 
 if __name__ == "__main__":
