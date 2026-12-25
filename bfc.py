@@ -5,9 +5,9 @@ from tempfile import NamedTemporaryFile
 
 # ---------------------------------------------------------------
 # Static instructions, these can be translated statelessly into linux x86_64 assembly
-ASM_BF_HEADER = """\
-global _start
 
+# Allocates the tape and defines a read_byte function
+ASM_BF_HEADER = """\
 section .data
     bf_tape times 4096 db 0 ; Our memory tape, preallocated with 4Kb, preinitialized to all 0's
 
@@ -24,9 +24,6 @@ read_byte:
     je read_byte
 
     ret
-
-_start:
-    lea r12, [rel bf_tape]
 """
 
 ASM_BFADD = """
@@ -57,11 +54,16 @@ ASM_BFDOT = """
     syscall
 """
 
-ASM_BF_BOTTOM = """
+ASM_BF_EXECUTABLE_RETURN = """
 
     mov rax, 60 ; exit syscall
     xor rdi, rdi ; return 0
     syscall
+"""
+
+ASM_BF_RETURN = """
+mov rax, [rel bf_tape]
+ret
 """
 
 
@@ -70,6 +72,7 @@ ASM_BF_BOTTOM = """
 class LoopTracker:
     def __init__(self):
         # The unique id for each loop, this just increments by one for every loop
+        # We don't have to worry about integer overflow (Thank you python for once)
         self.loop_id = 0
         # The loop stack
         self.loop_stack = []
@@ -143,15 +146,21 @@ def main():
     parser.add_argument(
         "-c",
         "--obj",
-        help="Only compile an object file",
+        help="Also output the object file",
         action="store_true",
     )
     parser.add_argument(
         "-s",
         "--assembly",
-        help="Only generate a nasm-ready assembly file",
+        help="Also ouput the assembly instructions",
         action="store_true",
     )
+    parser.add_argument(
+        "-f",
+        "--function",
+        help="The symbol for the function your bf code defines",
+        default="_start",
+    )  # NOTE: Instead, we could take a list of files and for each file create a symbol, rn you have to ar bf*.o to make multiple functions usable...
     parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
     args = parser.parse_args()
 
@@ -160,49 +169,47 @@ def main():
 
     # This creates the final file with the instructions that will be assembled by NASM
     asm_body = create_body(content)
-    instructions = ASM_BF_HEADER + asm_body + ASM_BF_BOTTOM
+
+    instructions = (
+        f"global {args.function}\n"
+        + ASM_BF_HEADER  # Global variables and read_byte function
+        + f"\n{args.function}:\n"  # Our function label
+        + "lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
+        + asm_body  # The actual bf code compiled into asm instructions
+        + (
+            ASM_BF_EXECUTABLE_RETURN if args.function == "_start" else ASM_BF_RETURN
+        )  # Are we exiting a normal function or a program?
+    )
 
     # Compile instructions
     # NOTE: We are using nasm as a backend
-    if args.assembly:  # Then only generate assembly
-        with open(args.output, mode="w") as assembly_out_file:
-            assembly_out_file.write(instructions)
-    else:
-        with NamedTemporaryFile(mode="w") as instructions_tmp_file:
-            instructions_tmp_file.write(instructions)
-            instructions_tmp_file.flush()
+    with (
+        open(args.output + ".s", mode="w")
+        if args.assembly
+        else NamedTemporaryFile(mode="w")
+    ) as assembly_file:
+        assembly_file.write(instructions)
+        assembly_file.flush()
 
-            if args.obj or args.no_entry:  # Then don't link
-                with open(args.output, mode="w") as obj_out_file:
-                    # Build the .o file  as a real file
-                    subprocess.run(
-                        [
-                            "nasm",
-                            "-felf64",
-                            instructions_tmp_file.name,
-                            "-o",
-                            obj_out_file.name,
-                        ],
-                        check=True,
-                    )
+        with (
+            open(args.output + ".o", mode="w")
+            if args.obj
+            else NamedTemporaryFile(mode="w") as obj_file
+        ):
+            subprocess.run(
+                [
+                    "nasm",
+                    "-felf64",
+                    assembly_file.name,
+                    "-o",
+                    obj_file.name,
+                ],
+                check=True,
+            )
 
-            else:
-                with NamedTemporaryFile() as obj_out_file:
-                    # Build the .o file  as a tempfile
-                    subprocess.run(
-                        [
-                            "nasm",
-                            "-felf64",
-                            instructions_tmp_file.name,
-                            "-o",
-                            obj_out_file.name,
-                        ],
-                        check=True,
-                    )
-                    # Link the .o tempfile to make a full executable
-                    subprocess.run(
-                        ["ld", obj_out_file.name, "-o", args.output], check=True
-                    )
+            # Link the .o tempfile to make a full executable
+            if args.function == "_start":
+                subprocess.run(["ld", obj_file.name, "-o", args.output], check=True)
 
 
 if __name__ == "__main__":
