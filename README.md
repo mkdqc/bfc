@@ -4,7 +4,7 @@ A brainfuck compiler that leverages [NASM](https://www.nasm.us/) as its backend.
 (NO LIBC)
 
 [!WARNING]
-bfc only knows how to link with glibc through gcc.
+>bfc only knows how to link with glibc through gcc.
 
 ## Usage
 
@@ -32,7 +32,7 @@ options:
 ```
 
 [!NOTE]
-To generate an executable without libc, you may specify _start as the symbol.
+>To generate an executable without libc, you may specify _start as the symbol.
 
 ## What and How
 
@@ -43,7 +43,7 @@ then linking with gcc(glibc) or ld(no libc)
 - The pointer to the byte under the brainfuck cursor is stored in the `r12` register.
 
 [!WARNING]
-As of now, the tape length is not dynamic or configurable through the commandline.
+>As of now, the tape length is not dynamic or configurable through the commandline.
 
 ## Example
 
@@ -72,9 +72,9 @@ $ ./division.out
 The number after R: is the remainder
 
 [!CAUTION]
-This compiler compiles brainfuck `,` into a function that systematically
-ignores `\n`. If this is wrong for your use case, a relatively simple hack
-would be writing your own c function and calling it through the abi.
+>This compiler compiles brainfuck `,` into a function that systematically
+>ignores `\n`. If this is wrong for your use case, a relatively simple hack
+>would be writing your own c function and calling it through the abi.
 
 ### Standalone Executable (LIBC)
 
@@ -90,8 +90,8 @@ Hello in Brainfuck!
 ```
 
 [!NOTE]
-Using main as your symbol automatically links glibc. Though convenient for most
-use cases, this is seriously akward if you're linking with mustl and thus WILL change.
+>Using main as your symbol automatically links glibc. Though convenient for most
+>use cases, this is seriously akward if you're linking with mustl and thus WILL change.
 
 ### Object file
 
@@ -121,7 +121,7 @@ The functions defined in bf.h are
 | void dot()         | (Brainfuck) . |
 | void comma()       | (Brainfuck) , |
 
-N.B.: Notice that there are no loop instructions. This is because loops are handled directly by the compiler with assembly using `jmp` instructions and labels.
+N.B.: There are no loop instructions. This is because loops are handled directly by the compiler with assembly using `jmp` instructions and labels.
 
 ## Clankers
 
