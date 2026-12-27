@@ -65,8 +65,7 @@ then linking with gcc(glibc) or ld (no libc)
 
 ### Standalone executable (NO LIBC)
 
-A [simple division program]
-(<https://gist.github.com/mkdqc/397e3862ed7bc21fee0ea766a4a3b054>)
+A [simple division program](<https://gist.github.com/mkdqc/397e3862ed7bc21fee0ea766a4a3b054>)
 for 2 two-digit numbers is included. You may compile and run it with
 
 ```
