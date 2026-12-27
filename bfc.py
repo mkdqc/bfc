@@ -67,10 +67,74 @@ mov rax, [rel bf_tape]
 ret
 """
 
+ASM_BF_FUNCTION_DISPATCH = """
+    call dispatch
+"""
+
 
 # -------------------- SYMBOL LINKING --------------------
+
+
+def generate_symbols(function_declarations: list[str]):
+    dispatcher = """\
+dispatch:
+"""
+    function_calls = ""
+    function_exports = ""
+
+    for func_declaration in function_declarations:
+        # TODO: Fix the fucking regex i hate i hate i hate i hate writing regex
+        # FUCK REGEX
+        # Lets just put it in every programming language and pretend its any good WHAT THE FUCK IS REGEX DUDE
+        # (?:) IS THE WORST FUCIINGSYNTAX ON EARTH ITS NOT LIKE WE DONT HAVE ENOUGH PARAENTEHSISOMFGFJHGJDFGHSJDHjk {} <> HEARD ABOUT THEM?? LOCK THE FUCK IN  FUCK YOU REGEX
+        # you just have to nest 5 fucking anonymous groups for the most basic task i cant i actually cant i cant believe i fell for the regex propaganda again
+        # I FELL FOR TEH REGEX PROPAGANDA AGAIN
+        # THIS TOOK LIKE AN HOUR TO WRITE AND IT DOESNT WORK PERFECTLY OMFG
+        # WRITING THE PARSER IN C WOULDVE BEEN FASTER UNBELIEVLABLE
+        # FUCK REGEX I HATE REGEX SO MUCH
+        # I CANT WAIT TO FIX THIS AND MAKE IT WRITE ONLY
+        # *breathe*
+        # I don't think i've ever written regex and not immediatly regret not parsing it myself it's insane.
+        # what to fix: c functions cant start with digits, accept whitespaces other than ' '
+        matches = re.findall(
+            r"^@(\d+) is (\w+) ((?:(?:u8|u16|u32|u64|\*) ?)*)(?: ?(?:->) (?:u8|u16|u32|u64|\*))?$",
+            func_declaration,
+        )
+        if len(matches) == 0:
+            raise SyntaxError(f"Invalid function declaration: {func_declaration}")
+
+        function_bytevalue, function_name, function_args = matches[0]
+
+        if int(function_bytevalue) >= 256:
+            raise ValueError(
+                f"Invalid function_bytevalue {function_bytevalue} in {function_name}"
+            )
+
+        function_exports += f"extern {function_name}\n"
+
+        dispatcher += f"""\
+        cmp byte [rel bf_tape], {function_bytevalue}
+        je {function_name}_{function_bytevalue}
+         """
+
+        function_calls += f"""
+        {function_name}_{function_bytevalue}:
+        {gen_extern_call(function_name, function_args)}
+            ret
+    """
+
+    dispatcher += """
+    mov rax, 60
+    mov rdi, 2 
+    syscall
+        """
+
+    return (function_exports, dispatcher + function_calls)
+
+
 u8_registers = ["dil", "sil", "dl", "cl", "r8b", "r9b"]
-# u32_registers = ["edi", "esi", "edx", "ecx", "r8d", "r9d"]
+u16_registers = ["di", "si", "dx", "cx", "r8", "r9"]
+u32_registers = ["edi", "esi", "edx", "ecx", "r8d", "r9d"]
 u64_registers = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
 
 
@@ -79,47 +143,49 @@ u64_registers = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
 #
 # The signature is a str of this format "u8 u8 u8 u8"
 def gen_extern_call(function_name, args_signature):
-    args_type = re.findall(r"(?:(\w+)\s?)", args_signature)
-    print(args_type)
-
     extern_call_asm = ""
 
-    offset_in_bftape = 0
+    current_arg_offset_in_bftape = 1
 
     reg_counter = 0
-    for arg_type in args_type:
+    for arg_type in args_signature.split():
         match arg_type:
             case "u8":
-                extern_call_asm += f"""
-    mov {u8_registers[reg_counter]}, [rel bf_tape + {offset_in_bftape}]
+                extern_call_asm += f"""\
+mov {u8_registers[reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
                 """
                 reg_counter += 1
-                offset_in_bftape += 1
+                current_arg_offset_in_bftape += 1
+
+            case "u32":
+                extern_call_asm += f"""\
+mov {u32_registers[reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
+                """
+                reg_counter += 1
+                current_arg_offset_in_bftape += 4
 
             case "u64":
-                extern_call_asm += f"""
-    mov {u64_registers[reg_counter]}, [rel bf_tape + {offset_in_bftape}]
+                extern_call_asm += f"""\
+mov {u64_registers[reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
                 """
                 reg_counter += 1
-                offset_in_bftape += 4
+                current_arg_offset_in_bftape += 8
 
-            case "p":
-                extern_call_asm += f"""
-    lea {u64_registers[reg_counter]}, [rel bf_tape]
-    add {u64_registers[reg_counter]}, 5
+            case "*":
+                extern_call_asm += f"""\
+lea {u64_registers[reg_counter]}, [rel bf_tape]
+add {u64_registers[reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
                 """
                 reg_counter += 1
-                offset_in_bftape += 4
+                current_arg_offset_in_bftape += 8
             case _:
-                print("Unknown parameter type")
+                print("Unknown parameter type: ", arg_type)
                 assert False
 
     extern_call_asm += "\nxor eax, eax"  # For variadic functions
     extern_call_asm += f"\ncall {function_name} wrt ..plt"
-
-    extern_call_asm += "\nmov [r12], rax"
-
     # TODO: Return values
+
     return extern_call_asm
 
 
@@ -159,12 +225,16 @@ class LoopTracker:
 
 # --------------------------------------------------------------
 # Main logic, translates brainfuck text to assembly instructions
-def create_body(instructions):
+def parse_brainfuck(instructions: str) -> tuple[str, list[str]]:
+    functions_enabled = False
+
     body = ""
 
     loop_tracker = LoopTracker()
 
-    for instruction in instructions:
+    functions_to_link: list[str] = []
+
+    for index, instruction in enumerate(instructions):
         match instruction:
             case "+":
                 body += ASM_BFADD
@@ -182,8 +252,18 @@ def create_body(instructions):
                 body += loop_tracker.generate_open_loop_asm()
             case "]":
                 body += loop_tracker.generate_close_loop_asm()
+            case "!":
+                if functions_enabled:
+                    body += ASM_BF_FUNCTION_DISPATCH
+            case "@":
+                functions_enabled = True
+                line = ""
+                while instructions[index] != "\n":
+                    line += instructions[index]
+                    index += 1
+                functions_to_link.append(line)
 
-    return body
+    return (body, functions_to_link)
 
 
 # -----------------------------------------------
@@ -225,34 +305,46 @@ def main():
     parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
     args = parser.parse_args()
 
+    libc_enabled = args.symbol == "main"
+
     with open(args.filename, "r") as file:
         content = file.read()
 
     # This creates the instructions that represent our bf code.
-    asm_body = create_body(content)
+    asm_body, functions_to_link = parse_brainfuck(content)
 
-    instructions = (
-        f"global {args.symbol}\n"
-        # + "extern printf\n"
-        + ASM_BF_HEADER  # Global variables and read_byte function
-        + f"\n{args.symbol}:\n"  # Our symbol for the code
-        + "    lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
-        # + "    mov [r12+0], 5\n"
-        # + "    mov [r12+4], 'A'\n"
-        # + "    mov [r12+5], '%'\n"
-        # + "    mov [r12+6], 'c'\n"
-        # + "    mov [r12+7], 0\n"
-        # + gen_extern_call("printf", "p u8")
-        + asm_body  # The actual bf code compiled into asm instructions
-        + (
-            ASM_BF_EXECUTABLE_RETURN if args.symbol == "_start" else ASM_BF_RETURN
-        )  # *programs that don't use libc need to manually syscall exit
-    )
+    if len(functions_to_link) == 0:
+        # Without functions
+        instructions = (
+            f"global {args.symbol}\n"
+            + ASM_BF_HEADER  # Global variables and read_byte function
+            + f"{args.symbol}:\n"  # Our symbol for the code
+            + "    lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
+            + asm_body  # The actual bf code compiled into asm instructions
+            + (
+                ASM_BF_RETURN if libc_enabled else ASM_BF_EXECUTABLE_RETURN
+            )  # *programs that don't use libc need to manually syscall exit
+        )
+    else:
+        # With functions
+        func_exports, dispatcher = generate_symbols(functions_to_link)
+        instructions = (
+            f"global {args.symbol}\n"
+            + func_exports
+            + ASM_BF_HEADER
+            + dispatcher
+            + f"{args.symbol}:\n"
+            + "    lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
+            + asm_body
+            + (
+                ASM_BF_RETURN if libc_enabled else ASM_BF_EXECUTABLE_RETURN
+            )  # *programs that don't use libc need to manually syscall exit
+        )
 
     # Compile instructions
     # NOTE: We are using nasm as a backend
     with (
-        open(args.output + ".s", mode="w")
+        open(args.output + ".nasm", mode="w")
         if args.assembly
         else NamedTemporaryFile(mode="w")
     ) as assembly_file:
@@ -260,6 +352,7 @@ def main():
         assembly_file.flush()
 
         if args.assembly and args.only_artifacts:
+            print("Aborting compilation after generating .nasm file")
             return
 
         with (
@@ -279,17 +372,25 @@ def main():
             )
 
             if args.obj and args.only_artifacts:
+                print("Aborting compilation after generating .o file")
                 return
 
             # Link the .o file to make a full executable
-            if args.symbol == "_start":
+            # Use GCC if we're linking with libc, ld otherwise
+            if libc_enabled:
+                subprocess.run(
+                    [
+                        "gcc",
+                        obj_file.name,
+                        *args.links,
+                        "-o",
+                        args.output,
+                    ],
+                    check=False,
+                )
+            else:
                 subprocess.run(
                     ["ld", obj_file.name, *args.links, "-o", args.output], check=False
-                )
-            if args.symbol == "main":
-                subprocess.run(
-                    ["gcc", "-g", obj_file.name, *args.links, "-o", args.output],
-                    check=False,
                 )
 
 

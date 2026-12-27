@@ -1,10 +1,28 @@
 # BFC
 
-A brainfuck compiler that leverages [NASM](https://www.nasm.us/) as its backend.
-(NO LIBC)
+<!--toc:start-->
+- [BFC](#bfc)
+  - [Usage](#usage)
+  - [What and How](#what-and-how)
+  - [Example](#example)
+    - [Standalone executable (NO LIBC)](#standalone-executable-no-libc)
+    - [Standalone Executable (LIBC)](#standalone-executable-libc)
+    - [Object file](#object-file)
+  - [C ABI](#c-abi)
+    - [How to use the C ABI](#how-to-use-the-c-abi)
+    - [C ABI Example](#c-abi-example)
+    - [C ABI types](#c-abi-types)
+  - [KNOWN ISSUES, LIMITATIONS AND POSSIBLE IMPROVEMENTS](#known-issues-limitations-and-possible-improvements)
+  - [C-enviromnent](#c-enviromnent)
+  - [Clankers](#clankers)
+<!--toc:end-->
+
+An ffi enabled brainfuck compiler that leverages [NASM](https://www.nasm.us/) as
+its backend.
+
+No libc dependency
 
 >[!WARNING]
->bfc only knows how to link with glibc through gcc.
 
 ## Usage
 
@@ -37,7 +55,7 @@ options:
 ## What and How
 
 It translates brainfuck text to Linux x86_64 assembly before sending it to NASM,
-then linking with gcc(glibc) or ld(no libc)
+then linking with gcc(glibc) or ld (no libc)
 
 - The generated ELF executable allocates 4Kb for the brainfuck tape on startup.
 - The pointer to the byte under the brainfuck cursor is stored in the `r12` register.
@@ -45,7 +63,7 @@ then linking with gcc(glibc) or ld(no libc)
 >[!WARNING]
 >As of now, the tape length is not dynamic or configurable through the commandline.
 
-## Example
+## Examples
 
 ### Standalone executable (NO LIBC)
 
@@ -100,6 +118,130 @@ A bf source file that defines an add(u8 a, u8 b) function is included.
 ```
 ./bfc.py -f add ./bfprogs/add.bf
 ```
+
+## C ABI
+
+This compiler includes a variant of brainfuck that enables C ABI function calls
+
+It is limited to functions with 6 parameters or less.
+It can only pass ints and pointers.
+
+You can of course work around those limitations by creating C wrapper functions.
+
+>[!WARNING]
+> bfc does not yet return the return value to brainfuck bc i have to go to sleep lowkey
+
+### How to use the C ABI
+
+Functions may be declared from brainfuck using the @ character.
+A declaration requires a byte value to assign to the function.
+The byte value effectively functions as an identifier for this linked function.
+A byte value is a number between 0-255.
+To call your function, you must set the first cell of the tape to
+the assigned byte value and the following bytes to its arguments
+Once this is set up, use `!` to call.
+...Kind of like a syscall!
+
+### C ABI Example
+
+This is a brainfuck program written for bfc that links printf and calls it to print a number
+
+```bf
+# File: bfprogs/printf_67
+@1 is printf * u32 u32
+
++ Let's set cell(0) to 1 to call printf
+>
+The next 8 bytes are the offset from the beginning of the tape as a u64 to
+the beginning of our string format buffer
++ We have to offset the cell(0) that is used for the function call
+++++ 
+++++ the type '*' is 8 bytes on x64_86 so let's offset by 8
+
+Now also need to add the offset of both our u32
+++++ 1st u32
+>>>>
+>>>> Let's move past the end of the u64 to write the first u32 we want to display
+
++++ +++
+>>>>
+Now let's write the format string
+
+Ascii of % is 37
+++++++ ++++++ ++++++ 6x3 is 18
+++++++ ++++++ ++++++ 36
++                    37
+>
+Ascii of d is 100
++++++ +++++ +++++ +++++ +++++ 5x5 is 25
++++++ +++++ +++++ +++++ +++++ 50
++++++ +++++ +++++ +++++ +++++ 75
++++++ +++++ +++++ +++++ +++++ 100
+>
+Ascii of \n is 10
++++++ 5
++++++ 10
+>
+
+The buffer is initialized to all 0's so \0 is already here
+
+The tape should now look something like this
+(1; 1 plus 8 plus 4 is 13; 67; 0; 0; 0; '%'; 'd'; '\n'; 0; etc)
+
+Let's call our function
+!
+Let's edit the number and do it again
+<<< buffer <<<< u32
++
+!
+```
+
+Compilation
+
+```bash
+# We need --symbol main to link with libc
+./bfc.py --symbol main bfprogs/printf_67.bf
+```
+
+Execution
+
+```bash
+$ ./bf.out
+6
+7
+```
+
+[!NOTE]
+`*` is a special bfc type: a value of this type is understood as an offset from
+the beginning of the brainfuck tape.
+It is used to pass pointers that point inside the brainfuck tape.
+
+>[!TIP]
+>
+>- A C pointer is just a u64
+>- Unless you've declared a function, `!` acts as a normal character and
+is ignored by the compiler.
+
+### C ABI types
+
+| bfc type | width     | Usage |
+| -------- | --------- | ----- |
+| u8       | 8 bits    | (unsigned) char etc.. |
+| u16      | 16 bits   | uin16_t etc... |
+| u32      | 32 bits   | int etc... |
+| u64      | 64 bits   | uint644_t ptrdiff_t etc... |
+| *        | 64 bits   | all pointers you own |
+| cptr       | 64 bits   | UNIMPLEMENTED all pointers you don't own |
+
+## KNOWN ISSUES, LIMITATIONS AND POSSIBLE IMPROVEMENTS
+
+- There is no way to compile into -m32 code though i want there to be.
+- jmps might not be the most optimal way of compiling `[` and `]`. I have no idea.
+- You can probably seriously optimize your brainfuck program with compiler flags but bfc does not do any of that as of now.
+- bfc does not compress successive `+`, `-`, `<` or `>` into single instructions.
+- The C ABI is notoriously a ***** to work with when it comes to structs. struct {int, int} may work if you pass it as a u64 idk.
+- There is no way to pass floats or doubles.
+- bfc only knows how to link with glibc through gcc for now
 
 ## C-enviromnent
 
