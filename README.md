@@ -145,7 +145,7 @@ This is a brainfuck program written for bfc that links printf and calls it to pr
 
 ```bf
 # File: bfprogs/printf_67
-@1 is printf * u32 u32
+@1 is printf * u32
 
 + Let's set cell(0) to 1 to call printf
 >

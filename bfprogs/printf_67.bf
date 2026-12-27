@@ -1,5 +1,5 @@
 # File: bfprogs/printf_67
-@1 is printf * u32 u32
+@1 is printf * u32
 
 + Let's set cell(0) to 1 to call printf
 >
