@@ -17,16 +17,14 @@
   - [Clankers](#clankers)
 <!--toc:end-->
 
-An ffi enabled brainfuck compiler that leverages [NASM](https://www.nasm.us/) as
+An C-ABI-enabled brainfuck compiler that leverages [NASM](https://www.nasm.us/) as
 its backend.
 
 No libc dependency
 
->[!WARNING]
-
 ## Usage
 
-```bash
+```text
 usage: bfc.py [-h] [-o OUTPUT] [-l [LINKS ...]] [-c] [-s] [-a] [--symbol SYMBOL]
 [--version] filename
 
@@ -50,7 +48,7 @@ options:
 ```
 
 >[!NOTE]
->To generate an executable without libc, you may specify _start as the symbol.
+>To generate an executable with libc, you must specify main as the symbol.
 
 ## What and How
 
@@ -133,7 +131,7 @@ You can of course work around those limitations by creating C wrapper functions.
 
 ### How to use the C ABI
 
-Functions may be declared from brainfuck using the @ character.
+Functions may be declared from brainfuck using the `@` character.
 A declaration requires a byte value to assign to the function.
 The byte value effectively functions as an identifier for this linked function.
 A byte value is a number between 0-255.
@@ -231,7 +229,7 @@ is ignored by the compiler.
 | u32      | 32 bits   | int etc... |
 | u64      | 64 bits   | uint644_t ptrdiff_t etc... |
 | *        | 64 bits   | all pointers you own |
-| cptr       | 64 bits   | UNIMPLEMENTED all pointers you don't own |
+| cptr     | 64 bits   | UNIMPLEMENTED all pointers you don't own |
 
 ## KNOWN ISSUES, LIMITATIONS AND POSSIBLE IMPROVEMENTS
 
