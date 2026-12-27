@@ -2,6 +2,7 @@
 import subprocess
 from argparse import ArgumentParser
 from tempfile import NamedTemporaryFile
+import re
 
 # ---------------------------------------------------------------
 # Static instructions, these can be translated statelessly into linux x86_64 assembly
@@ -65,6 +66,61 @@ ASM_BF_RETURN = """
 mov rax, [rel bf_tape]
 ret
 """
+
+
+# -------------------- SYMBOL LINKING --------------------
+u8_registers = ["dil", "sil", "dl", "cl", "r8b", "r9b"]
+# u32_registers = ["edi", "esi", "edx", "ecx", "r8d", "r9d"]
+u64_registers = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
+
+
+# Generates assembly instructions to load the arguments from the tape,
+# calls the function and places the return value on the tape.
+#
+# The signature is a str of this format "u8 u8 u8 u8"
+def gen_extern_call(function_name, args_signature):
+    args_type = re.findall(r"(?:(\w+)\s?)", args_signature)
+    print(args_type)
+
+    extern_call_asm = ""
+
+    offset_in_bftape = 0
+
+    reg_counter = 0
+    for arg_type in args_type:
+        match arg_type:
+            case "u8":
+                extern_call_asm += f"""
+    mov {u8_registers[reg_counter]}, [rel bf_tape + {offset_in_bftape}]
+                """
+                reg_counter += 1
+                offset_in_bftape += 1
+
+            case "u64":
+                extern_call_asm += f"""
+    mov {u64_registers[reg_counter]}, [rel bf_tape + {offset_in_bftape}]
+                """
+                reg_counter += 1
+                offset_in_bftape += 4
+
+            case "p":
+                extern_call_asm += f"""
+    lea {u64_registers[reg_counter]}, [rel bf_tape]
+    add {u64_registers[reg_counter]}, 5
+                """
+                reg_counter += 1
+                offset_in_bftape += 4
+            case _:
+                print("Unknown parameter type")
+                assert False
+
+    extern_call_asm += "\nxor eax, eax"  # For variadic functions
+    extern_call_asm += f"\ncall {function_name} wrt ..plt"
+
+    extern_call_asm += "\nmov [r12], rax"
+
+    # TODO: Return values
+    return extern_call_asm
 
 
 # -------------------- LOOP HANDLING --------------------
@@ -132,33 +188,38 @@ def create_body(instructions):
 
 # -----------------------------------------------
 def main():
-    parser = ArgumentParser(
-        # prog='bfc',
-        description="A brainfuck compiler"
-    )
+    parser = ArgumentParser(description="A brainfuck compiler")
     parser.add_argument("filename", help="The file path to the target")
     parser.add_argument(
         "-o",
         "--output",
-        help="The file path of the compiled executable, defaults to ./bf.out",
+        help="Specify the file path of the compiled executable, defaults to ./bf.out",
         default="./bf.out",
+    )
+    parser.add_argument(
+        "-l", "--links", nargs="*", type=str, help=".o files to link with", default=[]
     )
     parser.add_argument(
         "-c",
         "--obj",
-        help="Also output the object file",
+        help="Output the object file",
         action="store_true",
     )
     parser.add_argument(
         "-s",
         "--assembly",
-        help="Also ouput the assembly instructions",
+        help="Ouput the assembly instructions",
         action="store_true",
     )
     parser.add_argument(
-        "-f",
-        "--function",
-        help="The symbol for the function your bf code defines",
+        "-a",
+        "--only-artifacts",
+        help="Stop compilation after -s or -c",
+        action="store_true",
+    )
+    parser.add_argument(
+        "--symbol",
+        help="Specify the symbol you want to give your bf code, defaults to _start",
         default="_start",
     )  # NOTE: Instead, we could take a list of files and for each file create a symbol, rn you have to ar bf*.o to make multiple functions usable...
     parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
@@ -167,18 +228,25 @@ def main():
     with open(args.filename, "r") as file:
         content = file.read()
 
-    # This creates the final file with the instructions that will be assembled by NASM
+    # This creates the instructions that represent our bf code.
     asm_body = create_body(content)
 
     instructions = (
-        f"global {args.function}\n"
+        f"global {args.symbol}\n"
+        # + "extern printf\n"
         + ASM_BF_HEADER  # Global variables and read_byte function
-        + f"\n{args.function}:\n"  # Our function label
-        + "lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
+        + f"\n{args.symbol}:\n"  # Our symbol for the code
+        + "    lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
+        # + "    mov [r12+0], 5\n"
+        # + "    mov [r12+4], 'A'\n"
+        # + "    mov [r12+5], '%'\n"
+        # + "    mov [r12+6], 'c'\n"
+        # + "    mov [r12+7], 0\n"
+        # + gen_extern_call("printf", "p u8")
         + asm_body  # The actual bf code compiled into asm instructions
         + (
-            ASM_BF_EXECUTABLE_RETURN if args.function == "_start" else ASM_BF_RETURN
-        )  # Are we exiting a normal function or a program?
+            ASM_BF_EXECUTABLE_RETURN if args.symbol == "_start" else ASM_BF_RETURN
+        )  # *programs that don't use libc need to manually syscall exit
     )
 
     # Compile instructions
@@ -190,6 +258,9 @@ def main():
     ) as assembly_file:
         assembly_file.write(instructions)
         assembly_file.flush()
+
+        if args.assembly and args.only_artifacts:
+            return
 
         with (
             open(args.output + ".o", mode="w")
@@ -207,9 +278,19 @@ def main():
                 check=True,
             )
 
-            # Link the .o tempfile to make a full executable
-            if args.function == "_start":
-                subprocess.run(["ld", obj_file.name, "-o", args.output], check=True)
+            if args.obj and args.only_artifacts:
+                return
+
+            # Link the .o file to make a full executable
+            if args.symbol == "_start":
+                subprocess.run(
+                    ["ld", obj_file.name, *args.links, "-o", args.output], check=False
+                )
+            if args.symbol == "main":
+                subprocess.run(
+                    ["gcc", "-g", obj_file.name, *args.links, "-o", args.output],
+                    check=False,
+                )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,5 @@
+NOTES.md
+libraylib.a
+*.s
+*.o
+*.out
