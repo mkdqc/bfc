@@ -17,10 +17,21 @@
   - [Clankers](#clankers)
 <!--toc:end-->
 
-An C-ABI-enabled brainfuck compiler that leverages [NASM](https://www.nasm.us/) as
-its backend.
+A Sysv x86_64 compiler for the esoteric programming language [Brainfuck](https://brainfuck.net/learn) that supports the [System_V_ABI](https://raw.githubusercontent.com/wiki/hjl-tools/x86-psABI/x86-64-psABI-1.0.pdf)] through two new brainfuck characters `@` & `!`.
 
-No libc dependency
+- `@` is for declarations.
+- `!` is for invoking a function call
+
+## Features
+
+- Generates SysV elf64 executables, .o files and .s (nasm) files from Brainfuck code.
+- Links with glibc
+- Links .o files
+- Links .a and .so libraries
+- A new character for invoking a function call `!`
+- A new character for declaring C ABI functions `@`
+
+See [KNOWN ISSUES, LIMITATIONS AND POSSIBLE IMPROVEMENTS](#known-issues-limitations-and-possible-improvements) for what bfc doesn't (yet?) do.
 
 ## Usage
 
@@ -118,12 +129,12 @@ A bf source file that defines an add(u8 a, u8 b) function is included.
 
 ## C ABI
 
-This compiler includes a variant of brainfuck that enables C ABI function calls
+This compiler includes a variant of brainfuck that enables (SysV x86_64)[https://raw.githubusercontent.com/wiki/hjl-tools/x86-psABI/x86-64-psABI-1.0.pdf] C ABI function calls
 
-It is limited to functions with 6 parameters or less.
-It can only pass ints and pointers.
+It is limited to functions with 6 parameters or less of the class INTEGERS.
+The class INTEGERS is defined in the [SysV documentation](https://raw.githubusercontent.com/wiki/hjl-tools/x86-psABI/x86-64-psABI-1.0.pdf).
 
-You can of course work around those limitations by creating C wrapper functions.
+You can of course work around those limitations by creating C wrapper functions that take ints, convert them to floats and call a function that needs floats, for example.
 
 >[!WARNING]
 > bfc does not yet return the return value to brainfuck bc i have to go to sleep lowkey
