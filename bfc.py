@@ -25,27 +25,31 @@ read_byte:
     je read_byte
 
     ret
+
 """
 
-ASM_BFADD = """
+ASM_BFADD = """\
     inc [r12]
 """
 
-ASM_BFSUB = """
+ASM_BFSUB = """\
     dec [r12]
 """
 
-ASM_BFLEFT = """
+ASM_BFLEFT = """\
     dec r12
+
 """
 
-ASM_BFRIGHT = """
+ASM_BFRIGHT = """\
     inc r12
+
 """
 
 ASM_BFCOMMA = """
     call read_byte
-    """
+
+"""
 
 ASM_BFDOT = """
     mov rax, 1 ; sys_write
@@ -53,32 +57,33 @@ ASM_BFDOT = """
     mov rsi, r12 ; ptr to char
     mov rdx, 1 ; bytes to write: write 1 byte
     syscall
+
 """
 
 ASM_BF_EXECUTABLE_RETURN = """
-
     mov rax, 60 ; exit syscall
     xor rdi, rdi ; return 0
     syscall
 """
 
 ASM_BF_RETURN = """
-mov rax, [rel bf_tape]
-ret
+    mov rax, [rel bf_tape]
+    ret
 """
 
-ASM_BF_FUNCTION_DISPATCH = """
-    call dispatch
+FUNCTION_DISPATCHER_NAME = "function_dispatcher"
+ASM_BF_FUNCTION_DISPATCH = f"""
+    call {FUNCTION_DISPATCHER_NAME}
+
 """
 
 
 # -------------------- SYMBOL LINKING --------------------
 
 
+# Returns (function_exports, function_dispatcher)
 def generate_symbols(function_declarations: list[str]):
-    dispatcher = """\
-dispatch:
-"""
+    dispatcher = f"{FUNCTION_DISPATCHER_NAME}:"
     function_calls = ""
     function_exports = ""
 
@@ -112,79 +117,74 @@ dispatch:
 
         function_exports += f"extern {function_name}\n"
 
-        dispatcher += f"""\
-        cmp byte [rel bf_tape], {function_bytevalue}
-        je {function_name}_{function_bytevalue}
-         """
+        dispatcher += f"""
+    cmp byte [rel bf_tape], {function_bytevalue}
+    je {function_name}_{function_bytevalue}
+"""
 
         function_calls += f"""
-        {function_name}_{function_bytevalue}:
-        {gen_extern_call(function_name, function_args)}
-            ret
-    """
+    {function_name}_{function_bytevalue}:
+{gen_extern_call(function_name, function_args)}
+        ret
+"""
 
     dispatcher += """
     mov rax, 60
     mov rdi, 2 
     syscall
-        """
+"""
 
-    return (function_exports, dispatcher + function_calls)
+    return (function_exports + "\n", dispatcher + function_calls)
 
 
-u8_registers = ["dil", "sil", "dl", "cl", "r8b", "r9b"]
-u16_registers = ["di", "si", "dx", "cx", "r8", "r9"]
-u32_registers = ["edi", "esi", "edx", "ecx", "r8d", "r9d"]
-u64_registers = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]
+# -------------------- CALLING SYMBOLS --------------------
+abi_registers = {
+    1: ["dil", "sil", "dl", "cl", "r8b", "r9b"],
+    2: ["di", "si", "dx", "cx", "r8", "r9"],
+    4: ["edi", "esi", "edx", "ecx", "r8d", "r9d"],
+    8: ["rdi", "rsi", "rdx", "rcx", "r8", "r9"],
+}
 
 
 # Generates assembly instructions to load the arguments from the tape,
-# calls the function and places the return value on the tape.
+# then calls the function and TODO: places the return value on the tape.
 #
-# The signature is a str of this format "u8 u8 u8 u8"
+# Valid args are u8 to u64 and *
+# The signature is a str of this format "u8 * u32 u8"
 def gen_extern_call(function_name, args_signature):
+    POINTER_SIZE = 8
+
     extern_call_asm = ""
 
+    # Skip the first byte since its used for the function_bytevalue
     current_arg_offset_in_bftape = 1
 
-    reg_counter = 0
+    reg_counter = 0  # How far along the registers array we are
     for arg_type in args_signature.split():
         match arg_type:
-            case "u8":
+            case "u8" | "u16" | "u32" | "u64":
+                size = int(arg_type[1:]) // 8
                 extern_call_asm += f"""\
-mov {u8_registers[reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
-                """
+        mov {abi_registers[size][reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
+"""
                 reg_counter += 1
-                current_arg_offset_in_bftape += 1
-
-            case "u32":
-                extern_call_asm += f"""\
-mov {u32_registers[reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
-                """
-                reg_counter += 1
-                current_arg_offset_in_bftape += 4
-
-            case "u64":
-                extern_call_asm += f"""\
-mov {u64_registers[reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
-                """
-                reg_counter += 1
-                current_arg_offset_in_bftape += 8
-
+                current_arg_offset_in_bftape += size
             case "*":
                 extern_call_asm += f"""\
-lea {u64_registers[reg_counter]}, [rel bf_tape]
-add {u64_registers[reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
-                """
+        lea {abi_registers[POINTER_SIZE][reg_counter]}, [rel bf_tape]
+        add {abi_registers[POINTER_SIZE][reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
+"""
                 reg_counter += 1
-                current_arg_offset_in_bftape += 8
+                current_arg_offset_in_bftape += POINTER_SIZE
             case _:
                 print("Unknown parameter type: ", arg_type)
                 assert False
 
-    extern_call_asm += "\nxor eax, eax"  # For variadic functions
-    extern_call_asm += f"\ncall {function_name} wrt ..plt"
-    # TODO: Return values
+    extern_call_asm += f"""
+        xor eax, eax ; For variadic functions
+        call {function_name} wrt ..plt
+        mov [r12], rax
+"""
 
     return extern_call_asm
 
@@ -204,7 +204,8 @@ class LoopTracker:
         out = f"""
     .loop_start{self.loop_id}:
         cmp byte [r12], 0
-        je .loop_end{self.loop_id}"""
+        je .loop_end{self.loop_id}
+"""
 
         # Update state
         self.loop_stack.append(self.loop_id)
@@ -218,14 +219,39 @@ class LoopTracker:
 
         # generate instructions
         out = f"""
-        jmp .loop_start{loop_id}
-    .loop_end{loop_id}:"""
+    jmp .loop_start{loop_id}
+    .loop_end{loop_id}:
+"""
         return out
 
 
 # --------------------------------------------------------------
+def valid_brainfuck_characters(functions_enabled: bool) -> str:
+    return "+-><.,[]" + ("!" if functions_enabled else "")
+
+
+def find_next_instr_index(
+    instructions: str, functions_enabled: bool, start_index: int = 0
+) -> int | None:
+    for char_index in range(start_index, len(instructions)):
+        if instructions[char_index] in valid_brainfuck_characters(functions_enabled):
+            return char_index
+
+    return None
+
+
+def what_is_next_instr(
+    instructions: str, functions_enabled: bool, start_index: int = 0
+) -> str | None:
+    index = find_next_instr_index(instructions, functions_enabled, start_index)
+    if index == None:
+        return None
+
+    return instructions[index]
+
+
 # Main logic, translates brainfuck text to assembly instructions
-def parse_brainfuck(instructions: str) -> tuple[str, list[str]]:
+def parse_brainfuck(instructions: str, raw: bool) -> tuple[str, list[str]]:
     functions_enabled = False
 
     body = ""
@@ -234,34 +260,80 @@ def parse_brainfuck(instructions: str) -> tuple[str, list[str]]:
 
     functions_to_link: list[str] = []
 
-    for index, instruction in enumerate(instructions):
-        match instruction:
-            case "+":
-                body += ASM_BFADD
-            case "-":
-                body += ASM_BFSUB
-            case ">":
-                body += ASM_BFRIGHT
-            case "<":
-                body += ASM_BFLEFT
-            case ".":
-                body += ASM_BFDOT
-            case ",":
-                body += ASM_BFCOMMA
-            case "[":
-                body += loop_tracker.generate_open_loop_asm()
-            case "]":
-                body += loop_tracker.generate_close_loop_asm()
-            case "!":
-                if functions_enabled:
-                    body += ASM_BF_FUNCTION_DISPATCH
-            case "@":
-                functions_enabled = True
-                line = ""
-                while instructions[index] != "\n":
-                    line += instructions[index]
-                    index += 1
-                functions_to_link.append(line)
+    if raw:
+        for index, instruction in enumerate(instructions):
+            match instruction:
+                case "+":
+                    body += ASM_BFADD
+                case "-":
+                    body += ASM_BFSUB
+                case ".":
+                    body += ASM_BFDOT
+                case ",":
+                    body += ASM_BFCOMMA
+                case "[":
+                    body += loop_tracker.generate_open_loop_asm()
+                case "]":
+                    body += loop_tracker.generate_close_loop_asm()
+                case "!":
+                    if functions_enabled:
+                        body += ASM_BF_FUNCTION_DISPATCH
+                case "@":
+                    functions_enabled = True
+                    line = ""
+                    while instructions[index] != "\n":
+                        line += instructions[index]
+                        index += 1
+                    functions_to_link.append(line)
+            # Skip unnecessary characters
+            index = find_next_instr_index(instructions, functions_enabled, index)
+    else:
+        in_a_row_weight = 0
+        for index, instruction in enumerate(instructions):
+            match instruction:
+                case "+" | "-":
+                    in_a_row_weight += 1 if instruction == "+" else -1
+
+                    next_instr = what_is_next_instr(
+                        instructions, functions_enabled, index + 1
+                    )
+
+                    if next_instr != None and next_instr not in "+-":
+                        if in_a_row_weight != 0:
+                            body += f"\t{'add' if in_a_row_weight > 0 else 'sub'} [r12], {abs(in_a_row_weight)}\n"
+                        in_a_row_weight = 0
+
+                case ">" | "<":
+                    in_a_row_weight += 1 if instruction == ">" else -1
+
+                    next_instr = what_is_next_instr(
+                        instructions, functions_enabled, index + 1
+                    )
+
+                    if next_instr == None or next_instr not in "><":
+                        if in_a_row_weight != 0:
+                            body += f"\t{'add' if in_a_row_weight > 0 else 'sub'} r12, {abs(in_a_row_weight)}\n"
+                        in_a_row_weight = 0
+
+                case ".":
+                    body += ASM_BFDOT
+                case ",":
+                    body += ASM_BFCOMMA
+                case "[":
+                    body += loop_tracker.generate_open_loop_asm()
+                case "]":
+                    body += loop_tracker.generate_close_loop_asm()
+                case "!":
+                    if functions_enabled:
+                        body += ASM_BF_FUNCTION_DISPATCH
+                case "@":
+                    functions_enabled = True
+                    line = ""
+                    while instructions[index] != "\n":
+                        line += instructions[index]
+                        index += 1
+                    functions_to_link.append(line)
+            index = find_next_instr_index(instructions, functions_enabled, index)
 
     return (body, functions_to_link)
 
@@ -302,7 +374,14 @@ def main():
         help="Specify the symbol you want to give your bf code, defaults to _start",
         default="_start",
     )  # NOTE: Instead, we could take a list of files and for each file create a symbol, rn you have to ar bf*.o to make multiple functions usable...
-    parser.add_argument("--version", action="version", version="%(prog)s 0.1.0")
+    parser.add_argument(
+        "-r",
+        "--raw",
+        help="Disable compression of sequential +/- >/< instructions",
+        action="store_true",
+        default=False,
+    )
+    parser.add_argument("--version", action="version", version="%(prog)s 0.2.0")
     args = parser.parse_args()
 
     libc_enabled = args.symbol == "main"
@@ -311,14 +390,14 @@ def main():
         content = file.read()
 
     # This creates the instructions that represent our bf code.
-    asm_body, functions_to_link = parse_brainfuck(content)
+    asm_body, functions_to_link = parse_brainfuck(content, args.raw)
 
     if len(functions_to_link) == 0:
         # Without functions
         instructions = (
-            f"global {args.symbol}\n"
+            f"global {args.symbol}\n\n"
             + ASM_BF_HEADER  # Global variables and read_byte function
-            + f"{args.symbol}:\n"  # Our symbol for the code
+            + f"{args.symbol}:\n\n"  # Our symbol for the code
             + "    lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
             + asm_body  # The actual bf code compiled into asm instructions
             + (
@@ -329,11 +408,11 @@ def main():
         # With functions
         func_exports, dispatcher = generate_symbols(functions_to_link)
         instructions = (
-            f"global {args.symbol}\n"
+            f"global {args.symbol}\n\n"
             + func_exports
             + ASM_BF_HEADER
             + dispatcher
-            + f"{args.symbol}:\n"
+            + f"{args.symbol}:\n\n"
             + "    lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
             + asm_body
             + (
