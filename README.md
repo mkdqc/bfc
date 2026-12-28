@@ -25,8 +25,10 @@ No libc dependency
 ## Usage
 
 ```text
-usage: bfc.py [-h] [-o OUTPUT] [-l [LINKS ...]] [-c] [-s] [-a] [--symbol SYMBOL]
-[--version] filename
+
+usage: bfc.py [-h] [-o OUTPUT] [-l [LINKS ...]] [-c] [-s] [-a]
+              [--symbol SYMBOL] [-r] [--version]
+              filename
 
 A brainfuck compiler
 
@@ -44,6 +46,7 @@ options:
   -a, --only-artifacts  Stop compilation after -s or -c
   --symbol SYMBOL       Specify the symbol you want to give your bf code,
                         defaults to _start
+  -r, --raw             Disable compression of sequential +/- >/< instructions
   --version             show program's version number and exit
 ```
 
@@ -235,9 +238,8 @@ is ignored by the compiler.
 - There is no way to compile into -m32 code though i want there to be.
 - jmps might not be the most optimal way of compiling `[` and `]`. I have no idea.
 - You can probably seriously optimize your brainfuck program with compiler flags but bfc does not do any of that as of now.
-- bfc does not compress successive `+`, `-`, `<` or `>` into single instructions.
 - The C ABI is notoriously a ***** to work with when it comes to structs. struct {int, int} may work if you pass it as a u64 idk.
-- There is no way to pass floats or doubles.
+- There is no way to easily pass floats or doubles.
 - bfc only knows how to link with glibc through gcc for now
 
 ## C-enviromnent
