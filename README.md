@@ -1,10 +1,20 @@
 # BFC
 
+A Linux amd64 compiler written in Python for [Brainfuck](https://brainfuck.net/learn) and a
+superset that supports the [SysV ABI](https://refspecs.linuxfoundation.org/elf/mipsabi.pdf)
+through two new characters: `@` & `!`
+
+- `@` is for function binding
+- `!` is for invoking functions
+
+No libc dependency
+
 <!--toc:start-->
 - [BFC](#bfc)
+  - [Features](#features)
   - [Usage](#usage)
   - [What and How](#what-and-how)
-  - [Example](#example)
+  - [Examples](#examples)
     - [Standalone executable (NO LIBC)](#standalone-executable-no-libc)
     - [Standalone Executable (LIBC)](#standalone-executable-libc)
     - [Object file](#object-file)
@@ -12,26 +22,18 @@
     - [How to use the C ABI](#how-to-use-the-c-abi)
     - [C ABI Example](#c-abi-example)
     - [C ABI types](#c-abi-types)
-  - [KNOWN ISSUES, LIMITATIONS AND POSSIBLE IMPROVEMENTS](#known-issues-limitations-and-possible-improvements)
+  - [Limitations](#limitations)
   - [C-enviromnent](#c-enviromnent)
   - [Clankers](#clankers)
 <!--toc:end-->
 
-A Sysv x86_64 compiler for the esoteric programming language [Brainfuck](https://brainfuck.net/learn) that supports the [System_V_ABI](https://raw.githubusercontent.com/wiki/hjl-tools/x86-psABI/x86-64-psABI-1.0.pdf)] through two new brainfuck characters `@` & `!`.
-
-- `@` is for declarations.
-- `!` is for invoking a function call
-
 ## Features
 
-- Generates SysV elf64 executables, .o files and .s (nasm) files from Brainfuck code.
+- Generates ELF-64 executables, .o and .nasm files from Brainfuck code and the bfc superset.
 - Links with glibc
-- Links .o files
-- Links .a and .so libraries
-- A new character for invoking a function call `!`
-- A new character for declaring C ABI functions `@`
-
-See [KNOWN ISSUES, LIMITATIONS AND POSSIBLE IMPROVEMENTS](#known-issues-limitations-and-possible-improvements) for what bfc doesn't (yet?) do.
+- Links .o files to Brainfuck
+- Links .a libraries
+- A superset of Brainfuck with two new characters `@` & `!`
 
 ## Usage
 
@@ -137,10 +139,8 @@ This compiler includes a variant of brainfuck that enables (SysV x86_64)[https:/
 It is limited to functions with 6 parameters or less of the class INTEGERS.
 The class INTEGERS is defined in the [SysV documentation](https://raw.githubusercontent.com/wiki/hjl-tools/x86-psABI/x86-64-psABI-1.0.pdf).
 
-You can of course work around those limitations by creating C wrapper functions that take ints, convert them to floats and call a function that needs floats, for example.
-
->[!WARNING]
-> bfc does not yet return the return value to brainfuck bc i have to go to sleep lowkey
+You can of course work around those limitations by creating C wrapper functions.
+f_2u32 & u32_2f are examples of this in bfstd in `./bf-std/bfmath1.c`.
 
 ### How to use the C ABI
 
@@ -153,77 +153,55 @@ the assigned byte value and the following bytes to its arguments
 Once this is set up, use `!` to call.
 ...Kind of like a syscall!
 
-### C ABI Example
+Here is an example that uses the bfc [standard library (bfcstd)](#bfcstd)
 
-This is a brainfuck program written for bfc that links printf and calls it to print a number
+```text
+@0 is add_u8 u8 u8 -> u8
+@1 is print_u8 u8
 
-```bf
-# File: bfprogs/printf_67
-@1 is printf * u32
+Notice that void returning functions have no trailing arrow
 
-+ Let's set cell(0) to 1 to call printf
+> We want to call the function add, so let's leave cell(0) = 0
+
++++
 >
-The next 8 bytes are the offset from the beginning of the tape as a u64 to
-the beginning of our string format buffer
-+ We have to offset the cell(0) that is used for the function call
-++++ 
-++++ the type '*' is 8 bytes on x64_86 so let's offset by 8
-
-Now also need to add the offset of both our u32
-++++ 1st u32
->>>>
->>>> Let's move past the end of the u64 to write the first u32 we want to display
-
 +++ +++
->>>>
-Now let's write the format string
+Let's add 3 and 6.
 
-Ascii of % is 37
-++++++ ++++++ ++++++ 6x3 is 18
-++++++ ++++++ ++++++ 36
-+                    37
->
-Ascii of d is 100
-+++++ +++++ +++++ +++++ +++++ 5x5 is 25
-+++++ +++++ +++++ +++++ +++++ 50
-+++++ +++++ +++++ +++++ +++++ 75
-+++++ +++++ +++++ +++++ +++++ 100
->
-Ascii of \n is 10
-+++++ 5
-+++++ 10
->
+The return value is written starting from our brainfuck cursor
+<
 
-The buffer is initialized to all 0's so \0 is already here
+Let's call the function with '!'
 
-The tape should now look something like this
-(1; 1 plus 8 plus 4 is 13; 67; 0; 0; 0; '%'; 'd'; '\n'; 0; etc)
+<+ let's set cell(0) to 1 to invoke print_u8 this time
 
-Let's call our function
-!
-Let's edit the number and do it again
-<<< buffer <<<< u32
-+
-!
+And call it !
+
++++ +++ +++ .
+Lets also print a \n
+
 ```
+
+An example that doesn't use bfstd is included. You can find it in `./bfprogs/printf_67.bf`
+
+### C ABI Example
 
 Compilation
 
 ```bash
 # We need --symbol main to link with libc
-./bfc.py --symbol main bfprogs/printf_67.bf
+./bfc.py --symbol main bfprogs/printf_67.bf -l bfstd/bfstd.a
 ```
 
 Execution
 
 ```bash
 $ ./bf.out
-6
 7
 ```
 
-[!NOTE]
-`*` is a special bfc type: a value of this type is understood as an offset from
+>[!NOTE]
+>`*` is a special bfc type: a value of this type is understood as an offset from
 the beginning of the brainfuck tape.
 It is used to pass pointers that point inside the brainfuck tape.
 
@@ -244,14 +222,13 @@ is ignored by the compiler.
 | *        | 64 bits   | all pointers you own |
 | cptr     | 64 bits   | UNIMPLEMENTED all pointers you don't own |
 
-## KNOWN ISSUES, LIMITATIONS AND POSSIBLE IMPROVEMENTS
+## Limitations
 
 - There is no way to compile into -m32 code though i want there to be.
-- jmps might not be the most optimal way of compiling `[` and `]`. I have no idea.
 - You can probably seriously optimize your brainfuck program with compiler flags but bfc does not do any of that as of now.
-- The C ABI is notoriously a ***** to work with when it comes to structs. struct {int, int} may work if you pass it as a u64 idk.
-- There is no way to easily pass floats or doubles.
+- The C ABI is notoriously a ***** to work with when it comes to structs, so they're not supported though they might work in some cases.
 - bfc only knows how to link with glibc through gcc for now
+- No static executables
 
 ## C-enviromnent
 

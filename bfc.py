@@ -2,31 +2,12 @@
 import subprocess
 from argparse import ArgumentParser
 from tempfile import NamedTemporaryFile
+from dataclasses import dataclass
 import re
 
 # ---------------------------------------------------------------
 # Static instructions, these can be translated statelessly into linux x86_64 assembly
 
-# Allocates the tape and defines a read_byte function
-ASM_BF_HEADER = """\
-section .data
-    bf_tape times 4096 db 0 ; Our memory tape, preallocated with 4Kb, preinitialized to all 0's
-
-section .text
-read_byte:
-    mov rax, 0 ; sys_read
-    mov rdi, 0 ; file descriptor: stdin
-    mov rsi, r12 ; pointer to allocated byte
-    mov rdx, 1 ; bytes to read: read 1 byte
-    syscall
-
-    ; Disregard NEWLINE by looping, this is why we need a function
-    cmp [r12], 10
-    je read_byte
-
-    ret
-
-"""
 
 ASM_BFADD = """\
     inc [r12]
@@ -62,12 +43,12 @@ ASM_BFDOT = """
 
 ASM_BF_EXECUTABLE_RETURN = """
     mov rax, 60 ; exit syscall
-    xor rdi, rdi ; return 0
+    mov rdi, [r12]
     syscall
 """
 
 ASM_BF_RETURN = """
-    mov rax, [rel bf_tape]
+    mov rax, [r12]
     ret
 """
 
@@ -78,11 +59,39 @@ ASM_BF_FUNCTION_DISPATCH = f"""
 """
 
 
+# ---------------- ASSEMBLY HEADER ---------------
+#
+# Allocates the tape and defines a read_byte function
+# read_byte_enabled should only be false if the program never uses "."
+# TODO: Possible slight disk usage improvement: Every brainfuck .o file includes its own copy of .read_byte, but it could be shared
+def gen_header_asm(tape_length_bytes: int, read_byte_enabled: bool):
+    return f"""\
+
+section .data
+    bf_tape times {tape_length_bytes} db 0 ; Our memory tape, preallocated with {tape_length_bytes} bytes, preinitialized to all 0's
+
+section .text
+read_byte:
+    mov rax, 0 ; sys_read
+    mov rdi, 0 ; file descriptor: stdin
+    mov rsi, r12 ; pointer to allocated byte
+    mov rdx, 1 ; bytes to read: read 1 byte
+    syscall
+
+    ; Disregard NEWLINE by looping, this is why we need a function
+    cmp [r12], 10
+    je read_byte
+
+    ret
+
+"""
+
+
 # -------------------- SYMBOL LINKING --------------------
 
 
 # Returns (function_exports, function_dispatcher)
-def generate_symbols(function_declarations: list[str]):
+def gen_exports_and_functions(function_declarations: list[str]):
     dispatcher = f"{FUNCTION_DISPATCHER_NAME}:"
     function_calls = ""
     function_exports = ""
@@ -102,29 +111,34 @@ def generate_symbols(function_declarations: list[str]):
         # I don't think i've ever written regex and not immediatly regret not parsing it myself it's insane.
         # what to fix: c functions cant start with digits, accept whitespaces other than ' '
         matches = re.findall(
-            r"^@(\d+) is (\w+) ((?:(?:u8|u16|u32|u64|\*) ?)*)(?: ?(?:->) (?:u8|u16|u32|u64|\*))?$",
+            r"^@(\d+) is (\w+) ((?:(?:u8|u16|u32|u64|\*) ?)*)(?: ?(?:->) (u8|u16|u32|u64|\*))?$",  # i'll definitely remember what this means tomorrow
             func_declaration,
         )
         if len(matches) == 0:
-            raise SyntaxError(f"Invalid function declaration: {func_declaration}")
-
-        function_bytevalue, function_name, function_args = matches[0]
-
-        if int(function_bytevalue) >= 256:
-            raise ValueError(
-                f"Invalid function_bytevalue {function_bytevalue} in {function_name}"
+            raise SyntaxError(
+                f"Invalid function declaration: {func_declaration}\n"
+                + "\t@<byte_value> is <function_name> <args> -> <return_t>\n"
+                + "'\t (-> return_t) is optional. and should be left out for void functions\n"
             )
 
-        function_exports += f"extern {function_name}\n"
+        func_bytevalue, func_name, func_args_types, func_return_t = matches[0]
+
+        if int(func_bytevalue) >= 256:
+            raise ValueError(
+                f"Invalid function_bytevalue {func_bytevalue} in {func_name}\n"
+                + "Your byte value should be a number from 0 up to and including 255"
+            )
+
+        function_exports += f"extern {func_name}\n"
 
         dispatcher += f"""
-    cmp byte [rel bf_tape], {function_bytevalue}
-    je {function_name}_{function_bytevalue}
+    cmp byte [rel bf_tape], {func_bytevalue}
+    je {func_name}_{func_bytevalue}
 """
 
         function_calls += f"""
-    {function_name}_{function_bytevalue}:
-{gen_extern_call(function_name, function_args)}
+    {func_name}_{func_bytevalue}:
+{gen_extern_call_asm(func_name, func_args_types, func_return_t)}
         ret
 """
 
@@ -138,21 +152,31 @@ def generate_symbols(function_declarations: list[str]):
 
 
 # -------------------- CALLING SYMBOLS --------------------
-abi_registers = {
+abi_param_registers = {
     1: ["dil", "sil", "dl", "cl", "r8b", "r9b"],
     2: ["di", "si", "dx", "cx", "r8", "r9"],
     4: ["edi", "esi", "edx", "ecx", "r8d", "r9d"],
     8: ["rdi", "rsi", "rdx", "rcx", "r8", "r9"],
 }
+abi_return_register = {1: "al", 2: "ax", 4: "eax", 8: "rax"}
+
+POINTER_SIZE = 8
+
+
+def get_type_width(arg_t: str):
+    if arg_t in ["u8", "u16", "u32", "u64"]:
+        return int(arg_t[1:]) // 8
+    if arg_t == "*":
+        return POINTER_SIZE
+    raise TypeError("Unknown brainfuck abi type: ", arg_t)
 
 
 # Generates assembly instructions to load the arguments from the tape,
-# then calls the function and TODO: places the return value on the tape.
+# then calls the function and TODO: places the return value on the tape where the cursor is.
 #
 # Valid args are u8 to u64 and *
 # The signature is a str of this format "u8 * u32 u8"
-def gen_extern_call(function_name, args_signature):
-    POINTER_SIZE = 8
+def gen_extern_call_asm(function_name, args_t, return_t):
 
     extern_call_asm = ""
 
@@ -160,19 +184,19 @@ def gen_extern_call(function_name, args_signature):
     current_arg_offset_in_bftape = 1
 
     reg_counter = 0  # How far along the registers array we are
-    for arg_type in args_signature.split():
+    for arg_type in args_t.split():
         match arg_type:
             case "u8" | "u16" | "u32" | "u64":
-                size = int(arg_type[1:]) // 8
+                arg_t_width = get_type_width(arg_type)
                 extern_call_asm += f"""\
-        mov {abi_registers[size][reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
+        mov {abi_param_registers[arg_t_width][reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
 """
                 reg_counter += 1
-                current_arg_offset_in_bftape += size
+                current_arg_offset_in_bftape += arg_t_width
             case "*":
                 extern_call_asm += f"""\
-        lea {abi_registers[POINTER_SIZE][reg_counter]}, [rel bf_tape]
-        add {abi_registers[POINTER_SIZE][reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
+        lea {abi_param_registers[POINTER_SIZE][reg_counter]}, [rel bf_tape]
+        add {abi_param_registers[POINTER_SIZE][reg_counter]}, [rel bf_tape + {current_arg_offset_in_bftape}]
 """
                 reg_counter += 1
                 current_arg_offset_in_bftape += POINTER_SIZE
@@ -180,11 +204,14 @@ def gen_extern_call(function_name, args_signature):
                 print("Unknown parameter type: ", arg_type)
                 assert False
 
+    # Generate Function call
     extern_call_asm += f"""
         xor eax, eax ; For variadic functions
         call {function_name} wrt ..plt
-        mov [r12], rax
 """
+    # Generate return if function is not void
+    if return_t != "":
+        extern_call_asm += f"mov [r12], {abi_return_register[get_type_width(return_t)]}"
 
     return extern_call_asm
 
@@ -227,9 +254,10 @@ class LoopTracker:
 
 # --------------------------------------------------------------
 def valid_brainfuck_characters(functions_enabled: bool) -> str:
-    return "+-><.,[]" + ("!" if functions_enabled else "")
+    return "+-><.,[]@" + ("!" if functions_enabled else "")
 
 
+# Returns None if EOF
 def find_next_instr_index(
     instructions: str, functions_enabled: bool, start_index: int = 0
 ) -> int | None:
@@ -250,9 +278,20 @@ def what_is_next_instr(
     return instructions[index]
 
 
+@dataclass
+class ParsedBrainfuck:
+    body: str
+    exported_funcs: list[str]
+    read_enabled: bool  # the , character requires an extra function in the .o file. We won't include it if we don't need it
+
+    def as_tuple(self):
+        return (self.body, self.exported_funcs, self.read_enabled)
+
+
 # Main logic, translates brainfuck text to assembly instructions
-def parse_brainfuck(instructions: str, raw: bool) -> tuple[str, list[str]]:
+def parse_brainfuck(instructions: str, raw: bool) -> ParsedBrainfuck:
     functions_enabled = False
+    dot_enabled = False
 
     body = ""
 
@@ -261,13 +300,18 @@ def parse_brainfuck(instructions: str, raw: bool) -> tuple[str, list[str]]:
     functions_to_link: list[str] = []
 
     if raw:
-        for index, instruction in enumerate(instructions):
-            match instruction:
+        # Wow i love whoever walrus is, just met him
+        index = -1
+        while (
+            index := find_next_instr_index(instructions, functions_enabled, index + 1)
+        ) is not None:
+            match instructions[index]:
                 case "+":
                     body += ASM_BFADD
                 case "-":
                     body += ASM_BFSUB
                 case ".":
+                    dot_enabled = True
                     body += ASM_BFDOT
                 case ",":
                     body += ASM_BFCOMMA
@@ -285,35 +329,40 @@ def parse_brainfuck(instructions: str, raw: bool) -> tuple[str, list[str]]:
                         line += instructions[index]
                         index += 1
                     functions_to_link.append(line)
-            # Skip unnecessary characters
-            index = find_next_instr_index(instructions, functions_enabled, index)
     else:
-        in_a_row_weight = 0
-        for index, instruction in enumerate(instructions):
+        in_a_row_cumulated_displacement = 0
+        index = -1
+        while (
+            index := find_next_instr_index(instructions, functions_enabled, index + 1)
+        ) is not None:
+            instruction = instructions[index]
+            print("walrus index: ", instruction)
             match instruction:
                 case "+" | "-":
-                    in_a_row_weight += 1 if instruction == "+" else -1
+                    in_a_row_cumulated_displacement += 1 if instruction == "+" else -1
 
+                    # Look ahead to see if there are any more related instructions
+                    # I'm just now realizing how inneficient this is,, peace & love <3
                     next_instr = what_is_next_instr(
                         instructions, functions_enabled, index + 1
                     )
 
                     if next_instr != None and next_instr not in "+-":
-                        if in_a_row_weight != 0:
-                            body += f"\t{'add' if in_a_row_weight > 0 else 'sub'} [r12], {abs(in_a_row_weight)}\n"
-                        in_a_row_weight = 0
+                        if in_a_row_cumulated_displacement != 0:
+                            body += f"\t{'add' if in_a_row_cumulated_displacement > 0 else 'sub'} [r12], {abs(in_a_row_cumulated_displacement)}\n"
+                        in_a_row_cumulated_displacement = 0
 
                 case ">" | "<":
-                    in_a_row_weight += 1 if instruction == ">" else -1
+                    in_a_row_cumulated_displacement += 1 if instruction == ">" else -1
 
                     next_instr = what_is_next_instr(
                         instructions, functions_enabled, index + 1
                     )
 
                     if next_instr == None or next_instr not in "><":
-                        if in_a_row_weight != 0:
-                            body += f"\t{'add' if in_a_row_weight > 0 else 'sub'} r12, {abs(in_a_row_weight)}\n"
-                        in_a_row_weight = 0
+                        if in_a_row_cumulated_displacement != 0:
+                            body += f"\t{'add' if in_a_row_cumulated_displacement > 0 else 'sub'} r12, {abs(in_a_row_cumulated_displacement)}\n"
+                        in_a_row_cumulated_displacement = 0
 
                 case ".":
                     body += ASM_BFDOT
@@ -333,9 +382,8 @@ def parse_brainfuck(instructions: str, raw: bool) -> tuple[str, list[str]]:
                         line += instructions[index]
                         index += 1
                     functions_to_link.append(line)
-            index = find_next_instr_index(instructions, functions_enabled, index)
 
-    return (body, functions_to_link)
+    return ParsedBrainfuck(body, functions_to_link, dot_enabled)
 
 
 # -----------------------------------------------
@@ -390,35 +438,29 @@ def main():
         content = file.read()
 
     # This creates the instructions that represent our bf code.
-    asm_body, functions_to_link = parse_brainfuck(content, args.raw)
+    asm_body, functions_to_link, read_enabled = parse_brainfuck(
+        content, args.raw
+    ).as_tuple()
 
-    if len(functions_to_link) == 0:
-        # Without functions
-        instructions = (
-            f"global {args.symbol}\n\n"
-            + ASM_BF_HEADER  # Global variables and read_byte function
-            + f"{args.symbol}:\n\n"  # Our symbol for the code
-            + "    lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
-            + asm_body  # The actual bf code compiled into asm instructions
-            + (
-                ASM_BF_RETURN if libc_enabled else ASM_BF_EXECUTABLE_RETURN
-            )  # *programs that don't use libc need to manually syscall exit
-        )
-    else:
-        # With functions
-        func_exports, dispatcher = generate_symbols(functions_to_link)
-        instructions = (
-            f"global {args.symbol}\n\n"
-            + func_exports
-            + ASM_BF_HEADER
-            + dispatcher
-            + f"{args.symbol}:\n\n"
-            + "    lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
-            + asm_body
-            + (
-                ASM_BF_RETURN if libc_enabled else ASM_BF_EXECUTABLE_RETURN
-            )  # *programs that don't use libc need to manually syscall exit
-        )
+    # With functions
+    func_exports, dispatcher = (
+        gen_exports_and_functions(functions_to_link)
+        if len(functions_to_link) > 0
+        else ("", "")
+    )
+
+    instructions = (
+        f"global {args.symbol}\n\n"
+        + func_exports  # If any
+        + gen_header_asm(4096, read_enabled)
+        + dispatcher  # If any
+        + f"{args.symbol}:\n\n"
+        + "    lea r12, [rel bf_tape]\n"  # Mandatory Initialization, set bf cursor to beginning of tape
+        + asm_body
+        + (
+            ASM_BF_RETURN if libc_enabled else ASM_BF_EXECUTABLE_RETURN
+        )  # *programs that don't use libc need to manually syscall exit
+    )
 
     # Compile instructions
     # NOTE: We are using nasm as a backend
