@@ -1,4 +1,6 @@
 # File: bfprogs/printf_67
+# This is a brainfuck program written for bfc that links printf and calls it to print a number
+# the option symbol set to main is necessary to compile this program
 @1 is printf * u32
 
 + Let's set cell(0) to 1 to call printf
@@ -41,6 +43,8 @@ The tape should now look something like this
 
 Let's call our function
 !
+
+Modify the number and do it again!
 <<<
 <<<<
 +

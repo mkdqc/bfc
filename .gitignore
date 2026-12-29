@@ -3,3 +3,5 @@ libraylib.a
 *.s
 *.o
 *.out
+test_regular_brainfuck.sh
+use_add.bf
