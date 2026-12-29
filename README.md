@@ -33,7 +33,7 @@ No libc dependency
 - Links with glibc
 - Links .o files to Brainfuck
 - Links .a libraries
-- A superset with two new characters `@` & `!`
+- A superset of Brainfuck with two new characters `@` & `!`
 
 ## Usage
 
@@ -134,10 +134,10 @@ A bf source file that defines an add(u8 a, u8 b) function is included.
 
 ## C ABI
 
-This compiler includes a variant of brainfuck that enables C ABI function calls
+This compiler includes a variant of brainfuck that enables (SysV x86_64)[https://raw.githubusercontent.com/wiki/hjl-tools/x86-psABI/x86-64-psABI-1.0.pdf] C ABI function calls
 
-It is limited to functions with 6 parameters or less.
-It can only pass ints and pointers.
+It is limited to functions with 6 parameters or less of the class INTEGERS.
+The class INTEGERS is defined in the [SysV documentation](https://raw.githubusercontent.com/wiki/hjl-tools/x86-psABI/x86-64-psABI-1.0.pdf).
 
 You can of course work around those limitations by creating C wrapper functions.
 f_2u32 & u32_2f are examples of this in bfstd in `./bf-std/bfmath1.c`.
