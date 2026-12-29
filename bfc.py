@@ -66,7 +66,6 @@ ASM_BF_FUNCTION_DISPATCH = f"""
 # TODO: Possible slight disk usage improvement: Every brainfuck .o file includes its own copy of .read_byte, but it could be shared
 def gen_header_asm(tape_length_bytes: int, read_byte_enabled: bool):
     return f"""\
-global bf_tape
 
 section .data
     bf_tape times {tape_length_bytes} db 0 ; Our memory tape, preallocated with {tape_length_bytes} bytes, preinitialized to all 0's
@@ -430,7 +429,7 @@ def main():
         action="store_true",
         default=False,
     )
-    parser.add_argument("--version", action="version", version="%(prog)s 0.3.0")
+    parser.add_argument("--version", action="version", version="%(prog)s 0.2.0")
     args = parser.parse_args()
 
     libc_enabled = args.symbol == "main"

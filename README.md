@@ -9,6 +9,24 @@ through two new characters: `@` & `!`
 
 No libc dependency
 
+<!--toc:start-->
+- [BFC](#bfc)
+  - [Features](#features)
+  - [Usage](#usage)
+  - [What and How](#what-and-how)
+  - [Examples](#examples)
+    - [Standalone executable (NO LIBC)](#standalone-executable-no-libc)
+    - [Standalone Executable (LIBC)](#standalone-executable-libc)
+    - [Object file](#object-file)
+  - [C ABI](#c-abi)
+    - [How to use the C ABI](#how-to-use-the-c-abi)
+    - [C ABI Example](#c-abi-example)
+    - [C ABI types](#c-abi-types)
+  - [Limitations](#limitations)
+  - [C-enviromnent](#c-enviromnent)
+  - [Clankers](#clankers)
+<!--toc:end-->
+
 ## Features
 
 - Generates ELF-64 executables, .o and .nasm files from Brainfuck code and the bfc superset.
@@ -16,8 +34,6 @@ No libc dependency
 - Links .o files to Brainfuck
 - Links .a libraries
 - A superset with two new characters `@` & `!`
-
-See []()
 
 ## Usage
 
@@ -124,9 +140,7 @@ It is limited to functions with 6 parameters or less.
 It can only pass ints and pointers.
 
 You can of course work around those limitations by creating C wrapper functions.
-
->[!WARNING]
-> bfc does not yet return the return value to brainfuck bc i have to go to sleep lowkey
+f_2u32 & u32_2f are examples of this in bfstd in `./bf-std/bfmath1.c`.
 
 ### How to use the C ABI
 
@@ -186,8 +200,8 @@ $ ./bf.out
 7
 ```
 
-[!NOTE]
-`*` is a special bfc type: a value of this type is understood as an offset from
+>[!NOTE]
+>`*` is a special bfc type: a value of this type is understood as an offset from
 the beginning of the brainfuck tape.
 It is used to pass pointers that point inside the brainfuck tape.
 
